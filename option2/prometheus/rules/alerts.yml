@@ -1,0 +1,47 @@
+groups:
+  - name: infrastructure_alerts
+    rules:
+      - alert: InstanceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Target {{ $labels.instance }} bị mất kết nối"
+          description: "Job {{ $labels.job }} ({{ $labels.instance }}) không phản hồi trong hơn 1 phút."
+
+      - alert: HighCpuUsage
+        expr: 100 - (avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "CPU cao trên {{ $labels.instance }}"
+          description: "Mức sử dụng CPU trên {{ $labels.instance }} đang vượt quá 85% (hiện tại: {{ printf \"%.1f\" $value }}%)."
+
+      - alert: HighMemoryUsage
+        expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "RAM cao trên {{ $labels.instance }}"
+          description: "Mức sử dụng RAM trên {{ $labels.instance }} vượt quá 85% (RAM khả dụng còn dưới 15%, hiện tại dùng: {{ printf \"%.1f\" $value }}%)."
+
+      - alert: DiskSpaceLow
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|fuse.lxcfs|squashfs|vfat"} / node_filesystem_size_bytes{fstype!~"tmpfs|fuse.lxcfs|squashfs|vfat"}) * 100 < 15
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Sắp hết dung lượng ổ đĩa trên {{ $labels.instance }} ({{ $labels.mountpoint }})"
+          description: "Phân vùng {{ $labels.mountpoint }} trên {{ $labels.instance }} chỉ còn {{ printf \"%.1f\" $value }}% dung lượng trống."
+
+      - alert: ContainerHighCpu
+        expr: sum by (instance, name) (rate(container_cpu_usage_seconds_total{name!=""}[5m])) * 100 > 80
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container {{ $labels.name }} dùng CPU cao trên {{ $labels.instance }}"
+          description: "Container {{ $labels.name }} trên {{ $labels.instance }} đang dùng {{ printf \"%.1f\" $value }}% CPU trong 5 phút qua."

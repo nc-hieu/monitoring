@@ -1,0 +1,51 @@
+// 1. Đẩy log về Loki trên Monitoring Server trung tâm
+// QUAN TRỌNG: Thay <MONITORING-SERVER-IP> bằng IP thực tế của server chạy Loki
+// và đổi "remote-server-01" thành tên hostname phân biệt của server này.
+loki.write "central_loki" {
+  endpoint {
+    url = "http://<MONITORING-SERVER-IP>:3100/loki/api/v1/push"
+  }
+}
+
+// 2. Thu thập log hệ thống Linux (/var/log)
+local.file_match "system_logs" {
+  path_targets = [{
+    "__path__"    = "/var/log/*.log",
+    "job"         = "varlogs",
+    "device_type" = "server",
+    "source"      = "linux",
+    "host"        = "remote-server-01",
+  }]
+}
+
+loki.source.file "system_scrape" {
+  targets    = local.file_match.system_logs.targets
+  forward_to = [loki.write.central_loki.receiver]
+}
+
+// 3. Tự động phát hiện và thu thập log toàn bộ Docker Containers
+discovery.docker "linux" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "logs_integrations_docker" {
+  targets = []
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container_name"
+  }
+}
+
+loki.source.docker "default" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.linux.targets
+  labels        = {
+    "job"         = "docker",
+    "device_type" = "server",
+    "source"      = "docker",
+    "host"        = "remote-server-01",
+  }
+  relabel_rules = discovery.relabel.logs_integrations_docker.rules
+  forward_to    = [loki.write.central_loki.receiver]
+}

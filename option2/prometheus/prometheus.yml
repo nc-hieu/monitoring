@@ -1,0 +1,51 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - alertmanager:9093
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+scrape_configs:
+  # 1. Tự giám sát Prometheus
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # 2. Giám sát tài nguyên Linux Server (Node Exporter)
+  - job_name: "node-exporter"
+    static_configs:
+      - targets: ["node-exporter:9100"]
+        labels:
+          instance: "main-server"
+          role: "monitoring"
+      # Thêm các server Linux khác tại đây (chạy bộ agent/docker-compose.yml trên server con):
+      # - targets: ["192.168.1.101:9100"]
+      #   labels:
+      #     instance: "app-server-01"
+      #     role: "worker"
+
+  # 3. Giám sát Docker Containers (cAdvisor)
+  - job_name: "cadvisor"
+    static_configs:
+      - targets: ["cadvisor:8080"]
+        labels:
+          instance: "main-server"
+      # Thêm cAdvisor từ các server Docker khác tại đây:
+      # - targets: ["192.168.1.101:8080"]
+      #   labels:
+      #     instance: "app-server-01"
+
+  # 4. Giám sát OPNsense Firewall (qua plugin os-node_exporter)
+  # Sau khi cài và bật os-node_exporter trên OPNsense, bỏ comment và thay <OPNSENSE-IP> bằng IP LAN của firewall:
+  # - job_name: "opnsense"
+  #   static_configs:
+  #     - targets: ["<OPNSENSE-IP>:9100"]
+  #       labels:
+  #         instance: "opnsense-fw"
+  #         device_type: "firewall"

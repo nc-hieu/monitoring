@@ -1,0 +1,101 @@
+// 1. Đích đến là container Loki trung tâm
+loki.write "local_loki" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
+
+// 2. Thu thập log hệ thống Linux (/var/log)
+local.file_match "system_logs" {
+  path_targets = [{
+    "__path__"    = "/var/log/*.log",
+    "job"         = "varlogs",
+    "device_type" = "server",
+    "source"      = "linux",
+    "host"        = "main-server",
+  }]
+}
+
+loki.source.file "system_scrape" {
+  targets    = local.file_match.system_logs.targets
+  forward_to = [loki.write.local_loki.receiver]
+}
+
+// 3. Tự động phát hiện và thu thập log toàn bộ Docker Containers
+discovery.docker "linux" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "logs_integrations_docker" {
+  targets = []
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container_name"
+  }
+}
+
+loki.source.docker "default" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.linux.targets
+  labels        = {
+    "job"         = "docker",
+    "device_type" = "server",
+    "source"      = "docker",
+    "host"        = "main-server",
+  }
+  relabel_rules = discovery.relabel.logs_integrations_docker.rules
+  forward_to    = [loki.write.local_loki.receiver]
+}
+
+// 4. Lắng nghe Remote Syslog từ OPNsense Firewall (RFC5424 trên port 514 UDP/TCP)
+loki.source.syslog "opnsense" {
+  listener {
+    address       = "0.0.0.0:514"
+    protocol      = "udp"
+    syslog_format = "rfc5424"
+    labels        = { job = "syslog", device_type = "firewall", source = "opnsense" }
+  }
+  listener {
+    address       = "0.0.0.0:514"
+    protocol      = "tcp"
+    syslog_format = "rfc5424"
+    labels        = { job = "syslog", device_type = "firewall", source = "opnsense" }
+  }
+
+  relabel_rules = loki.relabel.opnsense_syslog_labels.rules
+  forward_to    = [loki.write.local_loki.receiver]
+}
+
+// Chuẩn hóa label từ Syslog của OPNsense: device_ip, host, app_name
+loki.relabel "opnsense_syslog_labels" {
+  forward_to = []
+
+  // IP nguồn thực tế của OPNsense
+  rule {
+    source_labels = ["__syslog_connection_ip_address"]
+    target_label  = "device_ip"
+  }
+
+  // Fallback mặc định: gắn host = device_ip nếu gói tin thiếu hostname
+  rule {
+    source_labels = ["__syslog_connection_ip_address"]
+    target_label  = "host"
+  }
+
+  // Ghi đè host bằng hostname trong gói RFC5424 (nếu có)
+  rule {
+    source_labels = ["__syslog_message_hostname"]
+    regex         = "(.+)"
+    target_label  = "host"
+    replacement   = "$1"
+  }
+
+  // Gắn app_name (VD: filterlog, openvpn, sshd, kernel, lighttpd...)
+  rule {
+    source_labels = ["__syslog_message_app_name"]
+    regex         = "(.+)"
+    target_label  = "app_name"
+    replacement   = "$1"
+  }
+}

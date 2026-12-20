@@ -21,6 +21,23 @@ loki.source.file "system_scrape" {
   forward_to = [loki.write.local_loki.receiver]
 }
 
+// 2b. Thu thập log Nginx cài trực tiếp trên Host (/var/log/nginx/*.log)
+// (Nếu Nginx chạy bằng Docker container thì đã tự động được thu thập ở mục 3 bên dưới)
+local.file_match "nginx_logs" {
+  path_targets = [{
+    "__path__"    = "/var/log/nginx/*.log",
+    "job"         = "nginx",
+    "device_type" = "server",
+    "source"      = "nginx",
+    "host"        = "main-server",
+  }]
+}
+
+loki.source.file "nginx_scrape" {
+  targets    = local.file_match.nginx_logs.targets
+  forward_to = [loki.write.local_loki.receiver]
+}
+
 // 3. Tự động phát hiện và thu thập log toàn bộ Docker Containers
 discovery.docker "linux" {
   host = "unix:///var/run/docker.sock"

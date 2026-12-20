@@ -13,8 +13,9 @@ Dự án triển khai hệ thống giám sát hạ tầng Server, Docker Contain
 | `node-exporter` | `prom/node-exporter:latest` | Thu thập metrics hệ điều hành Linux (CPU, RAM, Disk, Network, Load...). |
 | `cadvisor` | `gcr.io/cadvisor/cadvisor:latest` | Thu thập metrics chi tiết của từng Docker container (CPU, RAM, Network, Disk I/O). |
 | `loki` | `grafana/loki:latest` | Lưu trữ và truy vấn log tập trung (retention 336 giờ / 14 ngày). |
-| `alloy` | `grafana/alloy:latest` | Thu thập log Linux (`/var/log`), log Docker containers và Remote Syslog từ OPNsense. |
+| `alloy` | `grafana/alloy:latest` | Thu thập log Linux (`/var/log`), log Nginx (`/var/log/nginx`), log Docker containers và Remote Syslog từ OPNsense. |
 | `grafana` | `grafana/grafana:latest` | Giao diện trực quan hóa hợp nhất (tự động cấu hình sẵn datasource Prometheus & Loki). |
+| `nginx-exporter` *(tùy chọn)* | `nginx/nginx-prometheus-exporter:latest` | Thu thập metrics chuyên sâu của Nginx qua `stub_status` (bật bằng profile `nginx`). |
 
 ---
 
@@ -99,6 +100,7 @@ chmod +x run-docker.sh
 | `8080` | TCP | cAdvisor | Cung cấp metrics Docker Containers cho Prometheus |
 | `3100` | TCP | Loki | API nhận và truy vấn log (dùng cho `agent/` từ server con đẩy về) |
 | `514` | TCP / UDP | Grafana Alloy | Nhận Remote Syslog chuẩn RFC5424 từ OPNsense Firewall |
+| `9113` | TCP | Nginx Exporter *(tùy chọn)* | Cung cấp metrics Nginx (`stub_status`) cho Prometheus |
 
 ---
 
@@ -160,7 +162,42 @@ Thư mục `agent/` đã chuẩn bị sẵn bộ 3 container nhẹ (`node-export
 
 ---
 
-## 8. Cấu hình Cảnh báo (Alertmanager)
+## 8. Tích hợp giám sát Nginx (Host & Docker)
+
+### a. Thu thập Log Nginx (tự động sẵn có)
+- **Nginx cài trực tiếp trên Ubuntu Host:** `alloy` đã được cấu hình sẵn đọc `/var/log/nginx/*.log` (gắn nhãn `job="nginx"`, `source="nginx"`).
+- **Nginx chạy bằng Docker container:** `alloy` tự động gom log từ `stdout`/`stderr` của container qua Docker socket (gắn nhãn `job="docker"`, lọc theo `container_name`).
+
+### b. Thu thập Metrics chuyên sâu của Nginx (`nginx-prometheus-exporter`)
+1. Bật endpoint `stub_status` trên Nginx (thêm một `server` nội bộ, chỉ cho phép `127.0.0.1` và dải mạng Docker truy cập):
+   ```nginx
+   server {
+       listen 8088;
+       server_name _;
+
+       location /stub_status {
+           stub_status;
+           allow 127.0.0.1;
+           allow 172.16.0.0/12; # Dải mạng Docker mặc định
+           deny all;
+       }
+   }
+   ```
+   Sau đó kiểm tra và reload Nginx: `nginx -t && nginx -s reload`.
+2. Khởi chạy thêm `nginx-exporter` (có sẵn trong cả `docker-compose.yml` chính và `agent/docker-compose.yml`):
+   - Nếu Nginx chạy trên **Host** (mặc định trỏ `http://host.docker.internal:8088/stub_status`):
+     ```bash
+     docker compose --profile nginx up -d
+     ```
+   - Nếu Nginx chạy trong **Docker container** cùng network `monitoring-net`, sửa `--nginx.scrape-uri` thành `http://<ten-container-nginx>:80/stub_status` (hoặc `:8088/stub_status`) rồi chạy lệnh trên.
+3. Mở `prometheus/prometheus.yml`, bỏ comment phần `job_name: "nginx"` và reload Prometheus:
+   ```bash
+   curl -X POST http://localhost:9090/-/reload
+   ```
+
+---
+
+## 9. Cấu hình Cảnh báo (Alertmanager)
 
 Các rule mặc định nằm trong `prometheus/rules/alerts.yml` gồm:
 - `InstanceDown`: Server, cAdvisor hoặc OPNsense mất kết nối quá 1 phút.
@@ -176,7 +213,7 @@ docker compose restart alertmanager
 
 ---
 
-## 9. Gợi ý Grafana Dashboard ID (Import nhanh)
+## 10. Gợi ý Grafana Dashboard ID (Import nhanh)
 
 Datasource **Prometheus** và **Loki** đã được tự động cấu hình sẵn. Bạn chỉ cần vào **Grafana -> Dashboards -> New -> Import** và nhập các ID sau:
 
@@ -185,11 +222,12 @@ Datasource **Prometheus** và **Loki** đã được tự động cấu hình s�
 | **Linux Server & OPNsense Metrics** | `1860` | *Node Exporter Full* — cực kỳ chi tiết cho cả Ubuntu và OPNsense (`os-node_exporter`). |
 | **Docker & Container Metrics** | `14282` | *cAdvisor Exporter* — xem CPU, RAM, Network từng container. |
 | **Docker Overview (thay thế)** | `193` | *Docker monitoring* — giao diện gọn, dễ nhìn. |
-| **Xem Log Server, Docker & Firewall** | *(Explore)* | Vào mục **Explore** -> chọn **Loki** -> lọc theo `job="docker"`, `job="varlogs"`, hoặc `source="opnsense"`. |
+| **Nginx Metrics** | `12708` | *NGINX Exporter* — theo dõi requests/s, active/reading/writing/waiting connections. |
+| **Xem Log Server, Nginx, Docker & Firewall** | *(Explore)* | Vào mục **Explore** -> chọn **Loki** -> lọc theo `job="nginx"`, `job="docker"`, `job="varlogs"`, hoặc `source="opnsense"`. |
 
 ---
 
-## 10. Các lệnh quản trị thường dùng
+## 11. Các lệnh quản trị thường dùng
 
 Chạy trong thư mục `option2/`:
 

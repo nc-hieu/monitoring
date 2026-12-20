@@ -87,7 +87,7 @@ services:
     networks:
       - monitoring-net
 
-  # --- 6. GRAFANA ALLOY (Thu thập Log Server, Docker & Syslog OPNsense) ---
+  # --- 6. GRAFANA ALLOY (Thu thập Log Server, Docker, Nginx & Syslog OPNsense) ---
   alloy:
     image: grafana/alloy:latest
     container_name: alloy
@@ -126,6 +126,23 @@ services:
     depends_on:
       - prometheus
       - loki
+    networks:
+      - monitoring-net
+
+  # --- 8. NGINX EXPORTER (Tùy chọn — bật bằng: docker compose --profile nginx up -d) ---
+  nginx-exporter:
+    image: nginx/nginx-prometheus-exporter:latest
+    container_name: nginx-exporter
+    profiles: ["nginx"]
+    restart: unless-stopped
+    ports:
+      - "9113:9113"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command:
+      # Nginx cài trên Host: dùng http://host.docker.internal:8088/stub_status
+      # Nginx chạy trong Docker cùng network: đổi thành http://<ten-container-nginx>:80/stub_status
+      - --nginx.scrape-uri=http://host.docker.internal:8088/stub_status
     networks:
       - monitoring-net
 

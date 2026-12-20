@@ -49,3 +49,15 @@ scrape_configs:
   #       labels:
   #         instance: "opnsense-fw"
   #         device_type: "firewall"
+
+  # 5. Giám sát Nginx (qua nginx-prometheus-exporter, cổng 9113)
+  # Sau khi bật stub_status và chạy `docker compose --profile nginx up -d`, bỏ comment phần dưới:
+  # - job_name: "nginx"
+  #   static_configs:
+  #     - targets: ["nginx-exporter:9113"]
+  #       labels:
+  #         instance: "main-server"
+  #     # Thêm các server Nginx khác (nếu có):
+  #     # - targets: ["192.168.1.101:9113"]
+  #     #   labels:
+  #     #     instance: "app-server-01"
